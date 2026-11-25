@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from services.worker_directory import (
+    delete_worker,
     get_workers_directory_data,
     export_workers_directory_excel,
     update_worker_email,
@@ -147,3 +148,44 @@ def test_update_worker_role(sample_data_paths):
     df_rev = pd.read_excel(zonas_file)
     row_rev = df_rev[df_rev["Nombre"] == "CARLOS PEREZ (CARACAS)"].iloc[0]
     assert row_rev["Rol"] == "Vendedor"
+
+
+def test_delete_worker(sample_data_paths):
+    zonas_file, presupuestos_file = sample_data_paths
+
+    # Eliminar trabajador que existe en ambos archivos
+    ok, msg = delete_worker(zonas_file, presupuestos_file, "CARLOS PEREZ (CARACAS)")
+    assert ok is True
+    assert "CARLOS PEREZ (CARACAS)" in msg or "eliminado" in msg.lower()
+
+    # Verificar que ya no está en zonas.xlsx
+    df_z = pd.read_excel(zonas_file)
+    assert "CARLOS PEREZ (CARACAS)" not in df_z["Nombre"].values
+
+    # Verificar que ya no está en presupuestos.xlsx
+    df_p = pd.read_excel(presupuestos_file)
+    assert "CARLOS PEREZ (CARACAS)" not in df_p["Nombre"].values
+
+    # Verificar que los demás trabajadores siguen intactos
+    assert "ANA LOPEZ (COORD CAPITAL)" in df_z["Nombre"].values
+    assert "PEDRO GOMEZ (SIN CORREO)" in df_z["Nombre"].values
+
+
+def test_delete_worker_not_found(sample_data_paths):
+    zonas_file, presupuestos_file = sample_data_paths
+
+    # Intentar eliminar trabajador que no existe
+    ok, msg = delete_worker(zonas_file, presupuestos_file, "TRABAJADOR INEXISTENTE")
+    assert ok is False
+    assert "no encontrado" in msg.lower()
+
+
+def test_delete_worker_not_in_presupuestos(sample_data_paths):
+    zonas_file, presupuestos_file = sample_data_paths
+
+    # Pedro no tiene entrada en presupuestos — debe eliminarse igual de zonas
+    ok, msg = delete_worker(zonas_file, presupuestos_file, "PEDRO GOMEZ (SIN CORREO)")
+    assert ok is True
+
+    df_z = pd.read_excel(zonas_file)
+    assert "PEDRO GOMEZ (SIN CORREO)" not in df_z["Nombre"].values

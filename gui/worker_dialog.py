@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import config
 from services.worker_directory import (
+    delete_worker,
     export_workers_directory_excel,
     get_workers_directory_data,
     update_worker_email,
@@ -227,6 +228,22 @@ class WorkerEmailDialog(tk.Toplevel):
             width=30,
         ).pack(side="left")
 
+        # Botón Eliminar Trabajador (rojo) — alineado a la derecha de los botones de acción
+        self._btn_delete = tk.Button(
+            actions_frame,
+            text="🗑  Eliminar Trabajador",
+            command=self._delete_worker,
+            width=22,
+            bg="#CC0000",
+            fg="#FFFFFF",
+            activebackground="#990000",
+            activeforeground="#FFFFFF",
+            font=("Segoe UI", 9, "bold"),
+            relief="flat",
+            cursor="hand2",
+        )
+        self._btn_delete.pack(side="left", padx=(12, 0))
+
         ttk.Button(
             actions_frame,
             text="Cerrar",
@@ -386,6 +403,70 @@ class WorkerEmailDialog(tk.Toplevel):
             self._tree.see(worker_name)
 
         messagebox.showinfo("Trabajador Actualizado", success_msg, parent=self)
+
+    def _delete_worker(self) -> None:
+        """Elimina el trabajador seleccionado de zonas.xlsx y presupuestos.xlsx."""
+        worker_name = self._selected_nombre_var.get()
+        if not worker_name or worker_name == "(Ningún trabajador seleccionado)":
+            messagebox.showwarning(
+                "Sin selección",
+                "Por favor seleccione un trabajador de la lista antes de eliminar.",
+                parent=self,
+            )
+            return
+
+        # Primera confirmación
+        confirmed = messagebox.askyesno(
+            "Confirmar Eliminación",
+            f"¿Está seguro que desea ELIMINAR a:\n\n"
+            f"  👤  {worker_name}\n\n"
+            f"Esta acción eliminará al trabajador de zonas.xlsx y presupuestos.xlsx.\n"
+            f"Esta operación NO se puede deshacer automáticamente.",
+            icon="warning",
+            parent=self,
+        )
+        if not confirmed:
+            return
+
+        # Segunda confirmación (doble seguridad)
+        confirmed2 = messagebox.askyesno(
+            "Confirmar — Segunda Verificación",
+            f"SEGUNDA CONFIRMACIÓN:\n\n"
+            f"¿Realmente desea eliminar a '{worker_name}' del sistema LYNX?\n\n"
+            f"Haga clic en SÍ solo si está completamente seguro.",
+            icon="warning",
+            parent=self,
+        )
+        if not confirmed2:
+            return
+
+        ok, msg = delete_worker(
+            zonas_path=self._zonas_path,
+            presupuestos_path=self._presupuestos_path,
+            worker_name=worker_name,
+        )
+
+        if ok:
+            if self._on_log:
+                self._on_log(f"🗑 {msg}", "SUCCESS")
+
+            # Eliminar de la lista en memoria
+            self._all_records = [r for r in self._all_records if r["nombre"] != worker_name]
+
+            # Limpiar campos de edición
+            self._selected_nombre_var.set("(Ningún trabajador seleccionado)")
+            self._selected_role_var.set("")
+            self._email_edit_var.set("")
+            self._save_status_lbl.config(text="")
+
+            # Refrescar tabla
+            self._apply_filter()
+
+            messagebox.showinfo("Trabajador Eliminado", msg, parent=self)
+        else:
+            if self._on_log:
+                self._on_log(f"✖ Error al eliminar: {msg}", "ERROR")
+            messagebox.showerror("Error al Eliminar", msg, parent=self)
 
     def _export_excel(self) -> None:
         """Exporta el directorio a un archivo Excel seleccionado por el usuario."""

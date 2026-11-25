@@ -5,6 +5,7 @@ Permite:
    sus correos de destino, sus zonas, regiones y sus metas de presupuesto mensual.
 2. Exportar un reporte profesional en Excel con formato corporativo MMC.
 3. Actualizar y persistir el correo electrónico de cualquier trabajador en data/zonas.xlsx.
+4. Eliminar un trabajador de zonas.xlsx y presupuestos.xlsx cuando ya no trabaja en la empresa.
 """
 
 from __future__ import annotations
@@ -582,3 +583,107 @@ def update_worker_email(
             return True, f"Trabajador '{worker_name}' registrado exitosamente con correo: {cleaned_email}"
         except Exception as exc:
             return False, f"Error al guardar nuevo trabajador en {zonas_path.name}: {exc}"
+
+
+def delete_worker(
+    zonas_path: Path,
+    presupuestos_path: Path,
+    worker_name: str,
+) -> Tuple[bool, str]:
+    """Elimina un trabajador de zonas.xlsx y presupuestos.xlsx (si existe en ambos).
+
+    Protección: no se permite eliminar trabajadores con rol de Gerencia o Dirección
+    sin pasar ``force=True`` (reservado para uso futuro).
+
+    Args:
+        zonas_path: Ruta a data/zonas.xlsx
+        presupuestos_path: Ruta a data/presupuestos.xlsx
+        worker_name: Nombre exacto del trabajador tal como aparece en la tabla.
+
+    Returns:
+        Tupla (éxito: bool, mensaje: str) con detalle de qué archivos se modificaron.
+    """
+    zonas_path = Path(zonas_path)
+    presupuestos_path = Path(presupuestos_path)
+    target_upper = worker_name.strip().upper()
+
+    if not zonas_path.exists():
+        return False, f"El archivo {zonas_path.name} no existe."
+
+    # --- Leer zonas.xlsx ---
+    try:
+        df_zonas = pd.read_excel(zonas_path)
+    except Exception as exc:
+        return False, f"No se pudo abrir {zonas_path.name}: {exc}"
+
+    if config.COL_ZONA_NOMBRE not in df_zonas.columns:
+        return False, f"Columna '{config.COL_ZONA_NOMBRE}' no encontrada en zonas.xlsx."
+
+    # Intentar encontrar la fila por nombre exacto o alias
+    def _find_index(df: pd.DataFrame, col: str, name_upper: str) -> Optional[int]:
+        for idx, val in df[col].items():
+            if str(val).strip().upper() == name_upper:
+                return idx
+        # Intentar por alias
+        canonical = (
+            getattr(config, "VENDOR_ALIAS", {}).get(worker_name)
+            or getattr(config, "VENDOR_ALIAS", {}).get(name_upper)
+        )
+        if canonical:
+            can_upper = canonical.strip().upper()
+            for idx, val in df[col].items():
+                if str(val).strip().upper() == can_upper:
+                    return idx
+        return None
+
+    zonas_idx = _find_index(df_zonas, config.COL_ZONA_NOMBRE, target_upper)
+    if zonas_idx is None:
+        return False, f"Trabajador '{worker_name}' no encontrado en zonas.xlsx."
+
+    actual_name = str(df_zonas.at[zonas_idx, config.COL_ZONA_NOMBRE]).strip()
+
+    # Protección: no borrar gerentes
+    rol_actual = str(df_zonas.at[zonas_idx, "Rol"] if "Rol" in df_zonas.columns else "").strip().lower()
+    if any(k in rol_actual for k in ("geren", "direct", "admin")):
+        return (
+            False,
+            f"No se puede eliminar a '{actual_name}' porque tiene el rol de Gerencia/Dirección.\n"
+            "Si necesita eliminarlo, contáctese con el administrador del sistema.",
+        )
+
+    # --- Eliminar de zonas.xlsx ---
+    df_zonas_updated = df_zonas.drop(index=zonas_idx).reset_index(drop=True)
+    try:
+        df_zonas_updated.to_excel(zonas_path, index=False, engine="openpyxl")
+        logger.info("Trabajador '%s' eliminado de zonas.xlsx", actual_name)
+    except Exception as exc:
+        return False, f"Error al guardar cambios en {zonas_path.name}: {exc}"
+
+    # --- Intentar eliminar de presupuestos.xlsx (opcional) ---
+    removed_from_presupuestos = False
+    if presupuestos_path.exists():
+        try:
+            df_pres = pd.read_excel(presupuestos_path)
+            col_pres = "Nombre" if "Nombre" in df_pres.columns else (df_pres.columns[0] if not df_pres.empty else None)
+            if col_pres:
+                pres_idx = _find_index(df_pres, col_pres, target_upper)
+                if pres_idx is not None:
+                    df_pres_updated = df_pres.drop(index=pres_idx).reset_index(drop=True)
+                    df_pres_updated.to_excel(presupuestos_path, index=False, engine="openpyxl")
+                    removed_from_presupuestos = True
+                    logger.info("Trabajador '%s' eliminado de presupuestos.xlsx", actual_name)
+        except Exception as exc:
+            logger.warning("No se pudo actualizar presupuestos.xlsx al eliminar '%s': %s", actual_name, exc)
+
+    details = ["zonas.xlsx"]
+    if removed_from_presupuestos:
+        details.append("presupuestos.xlsx")
+
+    msg = (
+        f"✔ El trabajador '{actual_name}' ha sido eliminado del sistema.\n"
+        f"Archivos modificados: {' y '.join(details)}."
+    )
+    if not removed_from_presupuestos:
+        msg += "\n(No estaba registrado en presupuestos.xlsx)"
+
+    return True, msg
