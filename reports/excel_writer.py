@@ -153,6 +153,8 @@ def _col_format(col_index: int) -> str:
 
     if header in currency_cols:
         return _FMT_CURRENCY
+    if header == "% Sin Vencer":
+        return "0%"
     if header in pct_cols:
         return _FMT_PERCENT
     if header in int_cols:

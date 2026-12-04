@@ -42,7 +42,14 @@ _COL_SIN_VENCER = "Total Sin Vencer"
 _COL_VENCIDO = "Total Vencido"
 
 # Fallback aliases in case the manager's file has slightly different headers
-_COL_VENDEDOR_ALIASES = ["VENDEDOR", "Vendedor", "COMISIONISTA", "Nombre", "NOMBRE"]
+_COL_VENDEDOR_ALIASES = [
+    "VENDEDOR",
+    "Vendedor",
+    "COMISIONISTA",
+    "Nombre",
+    "NOMBRE",
+    "Etiquetas de fila",
+]
 _COL_SIN_VENCER_ALIASES = [
     "Total Sin Vencer",
     "TOTAL SIN VENCER",
@@ -116,11 +123,11 @@ def load_cobranza_cierre(path: str | Path) -> Dict[str, CobranzaAgg]:
     if not path.exists():
         raise MaintenanceError(
             f"El archivo de cobranza cierre no existe: {path}",
-            maintenance_task="load_cobranza_cierre",
+            detail="load_cobranza_cierre",
         )
 
     # ------------------------------------------------------------------
-    # Read the RESUMEN sheet
+    # Read the RESUMEN sheet (or fallback summary sheet such as Hoja3)
     # ------------------------------------------------------------------
     try:
         xl = pd.ExcelFile(path, engine="openpyxl")
@@ -128,26 +135,41 @@ def load_cobranza_cierre(path: str | Path) -> Dict[str, CobranzaAgg]:
     except Exception as exc:
         raise MaintenanceError(
             f"No se pudo abrir '{path.name}': {exc}",
-            maintenance_task="load_cobranza_cierre",
+            detail="load_cobranza_cierre",
         ) from exc
 
-    if _SHEET_RESUMEN not in available_sheets:
+    target_sheet = _SHEET_RESUMEN if _SHEET_RESUMEN in available_sheets else None
+    if target_sheet is None:
+        for candidate in available_sheets:
+            try:
+                probe = pd.read_excel(xl, sheet_name=candidate, nrows=5)
+            except Exception:
+                continue
+            if (
+                _find_column(probe, _COL_VENDEDOR_ALIASES) is not None
+                and _find_column(probe, _COL_SIN_VENCER_ALIASES) is not None
+                and _find_column(probe, _COL_VENCIDO_ALIASES) is not None
+            ):
+                target_sheet = candidate
+                break
+
+    if target_sheet is None:
         raise MaintenanceError(
             f"La hoja '{_SHEET_RESUMEN}' no existe en '{path.name}'. "
             f"Hojas disponibles: {available_sheets}",
-            maintenance_task="load_cobranza_cierre",
+            detail="load_cobranza_cierre",
         )
 
     try:
-        df = pd.read_excel(xl, sheet_name=_SHEET_RESUMEN)
+        df = pd.read_excel(xl, sheet_name=target_sheet)
     except Exception as exc:
         raise MaintenanceError(
-            f"No se pudo leer la hoja '{_SHEET_RESUMEN}' de '{path.name}': {exc}",
-            maintenance_task="load_cobranza_cierre",
+            f"No se pudo leer la hoja '{target_sheet}' de '{path.name}': {exc}",
+            detail="load_cobranza_cierre",
         ) from exc
 
     logger.debug(
-        "RESUMEN sheet read: %d rows, columns: %s", len(df), list(df.columns)
+        "Summary sheet '%s' read: %d rows, columns: %s", target_sheet, len(df), list(df.columns)
     )
 
     # ------------------------------------------------------------------
@@ -159,9 +181,8 @@ def load_cobranza_cierre(path: str | Path) -> Dict[str, CobranzaAgg]:
 
     if col_vendedor is None:
         raise MissingColumnError(
-            sheet_name=_SHEET_RESUMEN,
-            missing_columns=["VENDEDOR"],
-            source_file=path.name,
+            column_name="VENDEDOR",
+            detail=f"{path.name} ({target_sheet})",
         )
 
     if col_sin_vencer is None or col_vencido is None:
@@ -171,9 +192,8 @@ def load_cobranza_cierre(path: str | Path) -> Dict[str, CobranzaAgg]:
         if col_vencido is None:
             missing.append("Total Vencido")
         raise MissingColumnError(
-            sheet_name=_SHEET_RESUMEN,
-            missing_columns=missing,
-            source_file=path.name,
+            column_name=", ".join(missing),
+            detail=f"{path.name} ({target_sheet})",
         )
 
     # ------------------------------------------------------------------
@@ -182,10 +202,11 @@ def load_cobranza_cierre(path: str | Path) -> Dict[str, CobranzaAgg]:
     df = df[[col_vendedor, col_sin_vencer, col_vencido]].copy()
     df.columns = ["vendedor", "sin_vencer", "vencido"]
 
-    # Drop rows where vendedor is null/empty or looks like a header repeat
+    # Drop rows where vendedor is null/empty or looks like a header/total row
+    df = df[df["vendedor"].notna()].copy()
     df["vendedor"] = df["vendedor"].astype(str).str.strip()
     df = df[df["vendedor"].str.len() > 0]
-    df = df[df["vendedor"].str.upper() != "VENDEDOR"]  # remove header rows
+    df = df[~df["vendedor"].str.upper().isin({"VENDEDOR", "ETIQUETAS DE FILA", "TOTAL GENERAL", "NAN"})]
 
     # Coerce numeric columns — treat errors as 0
     df["sin_vencer"] = pd.to_numeric(df["sin_vencer"], errors="coerce").fillna(0.0)
@@ -235,7 +256,7 @@ def save_cobranza_cierre(
     if not src.exists():
         raise MaintenanceError(
             f"El archivo origen de cobranza no existe: {src}",
-            maintenance_task="save_cobranza_cierre",
+            detail="save_cobranza_cierre",
         )
 
     if dest_path is None:
@@ -252,7 +273,7 @@ def save_cobranza_cierre(
     except Exception as exc:
         raise MaintenanceError(
             f"No se pudo guardar la cobranza de cierre en '{dest}': {exc}",
-            maintenance_task="save_cobranza_cierre",
+            detail="save_cobranza_cierre",
         ) from exc
 
 
@@ -279,9 +300,10 @@ def load_vip_clients(path: Optional[str | Path] = None) -> Set[str]:
 
     try:
         xl = pd.ExcelFile(target, engine="openpyxl")
-        if "VIP" not in xl.sheet_names:
+        vip_sheet = "VIP" if "VIP" in xl.sheet_names else ("Hoja1" if "Hoja1" in xl.sheet_names else None)
+        if vip_sheet is None:
             return set()
-        df = pd.read_excel(xl, sheet_name="VIP")
+        df = pd.read_excel(xl, sheet_name=vip_sheet)
         # Try finding client column
         client_col = None
         for col in ["CLIENTE", "Cliente", "Nombre", "Socio"]:

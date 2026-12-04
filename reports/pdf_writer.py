@@ -349,7 +349,7 @@ class IndividualVentasPDF(FPDF):
         self.set_xy(start_x + w_a + w_b, curr_y)
         pct_color = _get_alcance_alert_color(record.pct_sin_vencer)
         self.set_fill_color(*pct_color)
-        self.cell(w_c, h_row, _fmt_pct(record.pct_sin_vencer), border=1, fill=True, align="R")
+        self.cell(w_c, h_row, f"{round((record.pct_sin_vencer or 0.0) * 100):.0f}%", border=1, fill=True, align="R")
 
         # Row 2: % 0 A 40 DIAS (Blank in master sheet)
         self.set_xy(start_x + w_a, curr_y + h_row)

@@ -173,10 +173,10 @@ def build_vendor_record(
     # CobranzaAgg stores raw totals; pct_sin_vencer is computed here
     if cobranza:
         total_cxc = cobranza.total_sin_vencer + cobranza.total_vencido
-        pct_sin_vencer = _safe_divide(cobranza.total_sin_vencer, total_cxc)
+        pct_sin_vencer = round(_safe_divide(cobranza.total_sin_vencer, total_cxc), 2)
     else:
         pct_sin_vencer = 0.0
-    puntos_cobranza = config.MAX_PUNTOS_COBRANZA * pct_sin_vencer
+    puntos_cobranza = round(config.MAX_PUNTOS_COBRANZA * pct_sin_vencer, 2)
 
     # â”€â”€ Totals and bonuses â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     total_indicadores = puntos_ventas + puntos_activacion + puntos_skus + puntos_cobranza
@@ -250,6 +250,8 @@ def calculate_general(
     cobranza    = _apply_vendor_aliases(cobranza)
     por_facturar = _apply_vendor_aliases(por_facturar)
     backorder   = _apply_vendor_aliases(backorder)
+    if cobranza_override:
+        cobranza_override = _apply_vendor_aliases(cobranza_override)
 
     fac_lookup = {k.upper().strip(): v for k, v in facturado.items()}
     ped_lookup = {k.upper().strip(): v for k, v in pedidos.items()}
@@ -263,6 +265,8 @@ def calculate_general(
     processed_keys: set[str] = set()
 
     for name, zona_info in zonas.items():
+        if zona_info.region.upper().strip() == "GERENCIA" or "(GERENCIA)" in name.upper():
+            continue
         key = name.upper().strip()
         processed_keys.add(key)
         cob_entry = cob_override_lookup.get(key) or cxc_lookup.get(key)
@@ -285,6 +289,8 @@ def calculate_general(
     # Automatically incorporate any new vendor present in presupuestos that is not yet in zonas
     for p_key, budget_rec in pres_lookup.items():
         if p_key in processed_keys:
+            continue
+        if (budget_rec.region or "").upper().strip() == "GERENCIA" or "(GERENCIA)" in budget_rec.vendor_name.upper():
             continue
 
         # Check if this budget entry is an alias of an already processed vendor

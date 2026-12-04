@@ -63,6 +63,7 @@ _COL_VENTAS_ALIASES: List[str] = [
 ]
 _COL_ACTIVACION_ALIASES: List[str] = [
     "ACTIVACIÓN", "ACTIVACION", "Activación", "activacion",
+    "CLIENTES", "Clientes", "clientes",
     "Meta Activación", "Presup. Activación", "Presup. Activacion",
     "ACT OCTUBRE", "ACT NOV", "ACT NOVIEMBRE", "ACT ENE", "ACT FEB",
     "ACT MAR", "ACT ABR", "ACT MAY", "ACT JUN", "ACT JUL", "ACT AGO",
@@ -134,21 +135,64 @@ def _find_mes_column(df: pd.DataFrame) -> Optional[str]:
     return None
 
 
-def _detect_manager_format(xl: pd.ExcelFile) -> Optional[str]:
-    """Check if the Excel file is in the manager's monthly format.
+_IGNORED_NAMES = {"NOMBRE", "TOTAL", "TOTALES", "TOTAL GENERAL", "NAN"}
 
-    The manager's file has a ``Hoja2`` sheet with the clean budget table.
-    Returns the sheet name to use, or ``None`` if the format is not recognised.
 
-    Args:
-        xl: An open :class:`pandas.ExcelFile` object.
+def _detect_budget_sheet(xl: pd.ExcelFile) -> tuple[str, bool]:
+    """Dynamically locate the budget sheet inside an Excel workbook.
+
+    Checks ``Hoja2`` first for backward compatibility with manager workbooks,
+    then scans all sheets in ``xl.sheet_names`` for a table containing a
+    ``Nombre`` column and a ventas/month target column.
 
     Returns:
-        ``"Hoja2"`` if detected, otherwise ``None``.
+        Tuple ``(sheet_name, is_manager_format)``.
     """
+    def _classify_sheet(sheet_name: str) -> Optional[bool]:
+        try:
+            probe = xl.parse(sheet_name, header=0, nrows=5)
+        except Exception:
+            return None
+        if probe.empty and len(probe.columns) == 0:
+            return None
+
+        cols = [str(c).strip() for c in probe.columns]
+        has_nombre = any(c.upper() == "NOMBRE" for c in cols)
+        if not has_nombre:
+            return None
+
+        has_canonical = (
+            _find_column(probe, _COL_VENTAS_ALIASES) is not None
+            and _find_column(probe, _COL_ACTIVACION_ALIASES) is not None
+            and _find_column(probe, _COL_SKUS_ALIASES) is not None
+        )
+        if has_canonical:
+            return False  # canonical format
+
+        has_manager = (
+            _find_mes_column(probe) is not None
+            or _find_neto_column(probe) is not None
+            or _find_column(probe, _COL_VENTAS_ALIASES) is not None
+        )
+        if has_manager:
+            return True  # manager format
+
+        return None
+
     if "Hoja2" in xl.sheet_names:
-        return "Hoja2"
-    return None
+        kind = _classify_sheet("Hoja2")
+        if kind is not None:
+            return "Hoja2", kind
+
+    for sheet_name in xl.sheet_names:
+        kind = _classify_sheet(sheet_name)
+        if kind is not None:
+            return sheet_name, kind
+
+    raise MaintenanceError(
+        f"No se encontró ninguna hoja válida de presupuestos. Hojas disponibles: {xl.sheet_names}",
+        detail="load_presupuestos",
+    )
 
 
 def _parse_manager_sheet(df: pd.DataFrame) -> Dict[str, BudgetRecord]:
@@ -188,7 +232,7 @@ def _parse_manager_sheet(df: pd.DataFrame) -> Dict[str, BudgetRecord]:
         raise MaintenanceError(
             "No se encontró columna de ventas/presupuesto en la hoja del gerente. "
             "Se esperaba un nombre de mes (e.g. 'NOVIEMBRE') en la columna D.",
-            maintenance_task="load_presupuestos",
+            detail="load_presupuestos",
         )
 
     # --- Activación -----------------------------------------------------
@@ -218,7 +262,7 @@ def _parse_manager_sheet(df: pd.DataFrame) -> Dict[str, BudgetRecord]:
     result: Dict[str, BudgetRecord] = {}
     for _, row in df.iterrows():
         name = str(row[col_nombre]).strip()
-        if not name or name.lower() == "nan":
+        if not name or name.upper() in _IGNORED_NAMES:
             continue
 
         # Normalización de alias conocidos entre presupuesto y Odoo ERP
@@ -260,7 +304,7 @@ def _parse_canonical_sheet(df: pd.DataFrame) -> Dict[str, BudgetRecord]:
     if col_nombre is None:
         raise MaintenanceError(
             "Columna 'Nombre' no encontrada en el archivo canónico de presupuestos.",
-            maintenance_task="load_presupuestos",
+            detail="load_presupuestos",
         )
 
     col_ventas = _find_column(df, _COL_VENTAS_ALIASES)
@@ -273,7 +317,7 @@ def _parse_canonical_sheet(df: pd.DataFrame) -> Dict[str, BudgetRecord]:
     if missing:
         raise MaintenanceError(
             f"Columnas no encontradas en presupuestos canónico: {missing}",
-            maintenance_task="load_presupuestos",
+            detail="load_presupuestos",
         )
 
     df = df.copy()
@@ -286,7 +330,7 @@ def _parse_canonical_sheet(df: pd.DataFrame) -> Dict[str, BudgetRecord]:
     result: Dict[str, BudgetRecord] = {}
     for _, row in df.iterrows():
         name = str(row[col_nombre]).strip()
-        if not name or name.lower() == "nan":
+        if not name or name.upper() in _IGNORED_NAMES:
             continue
         key = name.upper()
         region_val = str(row[col_region]).strip().upper() if col_region and pd.notna(row.get(col_region)) else ""
@@ -343,7 +387,7 @@ def load_presupuestos(path: str | Path) -> Dict[str, BudgetRecord]:
     if not path.exists():
         raise MaintenanceError(
             f"El archivo de presupuestos no existe: {path}",
-            maintenance_task="load_presupuestos",
+            detail="load_presupuestos",
         )
 
     try:
@@ -351,33 +395,22 @@ def load_presupuestos(path: str | Path) -> Dict[str, BudgetRecord]:
     except Exception as exc:
         raise MaintenanceError(
             f"No se pudo abrir el archivo '{path.name}': {exc}",
-            maintenance_task="load_presupuestos",
+            detail="load_presupuestos",
         ) from exc
 
-    manager_sheet = _detect_manager_format(xl)
+    sheet_name, is_manager = _detect_budget_sheet(xl)
+    logger.info("Detected %s format; reading sheet '%s'.", "manager" if is_manager else "canonical", sheet_name)
+    try:
+        df = xl.parse(sheet_name, header=0)
+    except Exception as exc:
+        raise MaintenanceError(
+            f"Error leyendo hoja '{sheet_name}' de '{path.name}': {exc}",
+            detail="load_presupuestos",
+        ) from exc
 
-    if manager_sheet:
-        # Manager's monthly file → use Hoja2
-        logger.info("Detected manager format; reading sheet '%s'.", manager_sheet)
-        try:
-            df = xl.parse(manager_sheet, header=0)
-        except Exception as exc:
-            raise MaintenanceError(
-                f"Error leyendo hoja '{manager_sheet}' de '{path.name}': {exc}",
-                maintenance_task="load_presupuestos",
-            ) from exc
+    if is_manager:
         return _parse_manager_sheet(df)
-    else:
-        # Canonical presupuestos.xlsx format (single sheet)
-        logger.info("Detected canonical format; reading first sheet.")
-        try:
-            df = xl.parse(0, header=0)
-        except Exception as exc:
-            raise MaintenanceError(
-                f"Error leyendo archivo canónico '{path.name}': {exc}",
-                maintenance_task="load_presupuestos",
-            ) from exc
-        return _parse_canonical_sheet(df)
+    return _parse_canonical_sheet(df)
 
 
 def save_presupuestos_config(
@@ -428,7 +461,7 @@ def save_presupuestos_config(
     except Exception as exc:
         raise MaintenanceError(
             f"No se pudo guardar la configuración de presupuestos: {exc}",
-            maintenance_task="save_presupuestos_config",
+            detail="save_presupuestos_config",
         ) from exc
 
 
@@ -473,47 +506,109 @@ def load_presupuestos_from_config(config_path: Path) -> Dict[str, BudgetRecord]:
     except MaintenanceError as exc:
         raise MaintenanceError(
             f"Error leyendo presupuestos de configuración '{config_path.name}': {exc}",
-            maintenance_task="load_presupuestos_from_config",
+            detail="load_presupuestos_from_config",
         ) from exc
 
 
-def sync_zonas_with_presupuestos(
+def sync_zonas_with_presupuestos_detailed(
     zonas_path: Path | str,
     presupuestos: Dict[str, BudgetRecord],
-) -> List[str]:
-    """Inspect the loaded presupuestos against the current data/zonas.xlsx master table.
+) -> Dict[str, List[str]]:
+    """Synchronise ``data/zonas.xlsx`` with the loaded monthly budgets.
 
-    If any vendors defined in the monthly budget are not present in zonas.xlsx
-    (and not mapped as an existing alias), this function registers them in
-    zonas.xlsx to keep the sales representative master table fully synchronised.
-
-    Args:
-        zonas_path: Path to ``data/zonas.xlsx``.
-        presupuestos: Mapping of upper-cased vendor names to :class:`BudgetRecord`.
+    Performs three actions:
+    1. **Updates** ``Zona`` and ``Región`` for existing vendors when they
+       changed in the new budget file.
+    2. **Adds** new vendors present in the budget that are not yet in
+       ``zonas.xlsx`` (and not covered by ``VENDOR_ALIAS``).
+    3. **Detects** vendors registered in ``zonas.xlsx`` (excluding Gerencia)
+       that are no longer present in the new budget file.
 
     Returns:
-        List of newly registered vendor names.
+        Dictionary with keys ``"added"``, ``"updated"``, and ``"removed"``,
+        each mapping to a list of human-readable strings.
     """
     import config
 
+    summary: Dict[str, List[str]] = {"added": [], "updated": [], "removed": []}
     zonas_path = Path(zonas_path)
     if not zonas_path.exists():
         logger.warning("sync_zonas_with_presupuestos: Archivo '%s' no existe.", zonas_path)
-        return []
+        return summary
 
     try:
         df_zonas = pd.read_excel(zonas_path)
     except Exception as exc:
         logger.warning("No se pudo leer '%s' para sincronización: %s", zonas_path, exc)
-        return []
+        return summary
 
     if config.COL_ZONA_NOMBRE not in df_zonas.columns:
         logger.warning("Columna '%s' no encontrada en '%s'.", config.COL_ZONA_NOMBRE, zonas_path)
-        return []
+        return summary
 
-    existing_names: set[str] = {
-        str(n).upper().strip() for n in df_zonas[config.COL_ZONA_NOMBRE].dropna()
-    }
+    for _col in (config.COL_ZONA_ZONA, config.COL_ZONA_REGION):
+        if _col in df_zonas.columns:
+            df_zonas[_col] = df_zonas[_col].astype(object)
+
+    # Build lookup from canonical upper-cased name -> BudgetRecord (resolving aliases)
+    alias_upper = {k.upper().strip(): v.upper().strip() for k, v in config.VENDOR_ALIAS.items()}
+    pres_by_canonical: Dict[str, BudgetRecord] = {}
+    for k, rec in presupuestos.items():
+        norm_k = k.upper().strip()
+        canonical_k = alias_upper.get(norm_k, norm_k)
+        pres_by_canonical[canonical_k] = rec
+
+    existing_names: set[str] = set()
+    modified = False
+
+    def _clean_str(val: object) -> str:
+        if val is None or (isinstance(val, float) and pd.isna(val)):
+            return ""
+        s = str(val).strip()
+        return "" if s.lower() == "nan" else s
+
+    # 1. Inspect existing rows in zonas.xlsx for updates & missing vendors
+    for idx, row in df_zonas.iterrows():
+        raw_name = _clean_str(row.get(config.COL_ZONA_NOMBRE))
+        if not raw_name:
+            continue
+        norm_name = raw_name.upper()
+        canonical_name = alias_upper.get(norm_name, norm_name)
+        existing_names.add(norm_name)
+        existing_names.add(canonical_name)
+
+        rec = pres_by_canonical.get(canonical_name)
+        if rec is None:
+            # Check if this is Gerencia/Dirección (excluded from budget comparison)
+            cur_reg = _clean_str(row.get(config.COL_ZONA_REGION)).upper()
+            cur_cod = _clean_str(row.get(config.COL_ZONA_CODIGO)).upper()
+            if "GERENCIA" not in norm_name and cur_reg != "GERENCIA" and not cur_cod.startswith("GMMC"):
+                summary["removed"].append(raw_name)
+            continue
+
+        changes: list[str] = []
+
+        # Update Zona if changed
+        new_zona = _clean_str(getattr(rec, "zona", ""))
+        if new_zona and config.COL_ZONA_ZONA in df_zonas.columns:
+            cur_zona = _clean_str(row.get(config.COL_ZONA_ZONA))
+            if new_zona.lstrip("0") != cur_zona.lstrip("0") or (not cur_zona and new_zona):
+                df_zonas.at[idx, config.COL_ZONA_ZONA] = new_zona
+                changes.append(f"Zona: {cur_zona or '—'} → {new_zona}")
+                modified = True
+
+        # Update Región if changed and valid
+        new_region = _clean_str(rec.region).upper()
+        if new_region and new_region in config.REGIONES and config.COL_ZONA_REGION in df_zonas.columns:
+            cur_region = _clean_str(row.get(config.COL_ZONA_REGION)).upper()
+            if new_region != cur_region:
+                df_zonas.at[idx, config.COL_ZONA_REGION] = new_region
+                changes.append(f"Región: {cur_region or '—'} → {new_region}")
+                modified = True
+
+        if changes:
+            summary["updated"].append(f"{raw_name} ({', '.join(changes)})")
+
     # Also treat aliases as covered if their canonical target is present
     for alias_src, canonical in config.VENDOR_ALIAS.items():
         if canonical.upper().strip() in existing_names:
@@ -527,7 +622,6 @@ def sync_zonas_with_presupuestos(
                 max_code_num = max(max_code_num, int(m.group(1)))
 
     new_rows: list[dict] = []
-    added_names: list[str] = []
 
     for key, budget_rec in presupuestos.items():
         norm_key = key.upper().strip()
@@ -559,25 +653,36 @@ def sync_zonas_with_presupuestos(
             }
         )
         existing_names.add(norm_key)
-        added_names.append(v_name)
+        summary["added"].append(v_name)
 
-    if new_rows:
+    if new_rows or modified:
         try:
-            df_new = pd.DataFrame(new_rows)
-            df_updated = pd.concat([df_zonas, df_new], ignore_index=True)
+            if new_rows:
+                df_new = pd.DataFrame(new_rows)
+                df_updated = pd.concat([df_zonas, df_new], ignore_index=True)
+            else:
+                df_updated = df_zonas
             df_updated.to_excel(zonas_path, index=False, engine="openpyxl")
             logger.info(
-                "sync_zonas_with_presupuestos: %d nuevos vendedores agregados a %s: %s",
-                len(new_rows),
-                zonas_path,
-                added_names,
+                "sync_zonas_with_presupuestos: %d agregados, %d actualizados, %d ya no están en presupuesto.",
+                len(summary["added"]),
+                len(summary["updated"]),
+                len(summary["removed"]),
             )
         except Exception as exc:
             logger.warning(
-                "No se pudo escribir en '%s' al sincronizar nuevos vendedores: %s",
+                "No se pudo escribir en '%s' al sincronizar vendedores: %s",
                 zonas_path,
                 exc,
             )
 
-    return added_names
+    return summary
+
+
+def sync_zonas_with_presupuestos(
+    zonas_path: Path | str,
+    presupuestos: Dict[str, BudgetRecord],
+) -> List[str]:
+    """Synchronise ``data/zonas.xlsx`` with presupuestos and return added names."""
+    return sync_zonas_with_presupuestos_detailed(zonas_path, presupuestos)["added"]
 

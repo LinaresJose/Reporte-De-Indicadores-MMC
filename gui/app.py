@@ -55,7 +55,7 @@ from maintenance.budget_loader import (
     load_presupuestos,
     load_presupuestos_from_config,
     save_presupuestos_config,
-    sync_zonas_with_presupuestos,
+    sync_zonas_with_presupuestos_detailed,
 )
 from maintenance.cobranza_loader import (
     load_cobranza_cierre,
@@ -64,7 +64,7 @@ from maintenance.cobranza_loader import (
 from reports.excel_writer import generate_excel_report
 from reports.manifest_writer import write_regional_manifest, write_vendor_manifest
 from reports.pdf_writer import generate_pdf_reports
-from services.email_sender import EmailSender, get_default_templates, map_vendors_to_pdfs_and_emails, get_coordinator_dests, build_coordinator_extra_attachments
+from services.email_sender import EmailSender, get_default_templates, map_vendors_to_pdfs_and_emails, get_coordinator_dests, get_gerencia_dests, build_coordinator_extra_attachments
 from services.worker_directory import export_workers_directory_excel
 from gui.worker_dialog import WorkerEmailDialog
 
@@ -586,10 +586,16 @@ class LynxApp(tk.Tk):
 
         dests = map_vendors_to_pdfs_and_emails(manifest_path, zonas_path, pdf_dir)
         coord_dests = get_coordinator_dests(zonas_path, regional_dir, pdf_dir)
+        gerencia_dests = get_gerencia_dests(zonas_path)
         coord_emails = {c.get("email", "").lower() for c in coord_dests if c.get("email")}
+        gerencia_emails = {g.get("email", "").lower() for g in gerencia_dests if g.get("email")}
 
-        # Excluir a los coordinadores de la lista individual de vendedores para no duplicar envío
-        dests_vendors = [d for d in dests if d.get("email", "").lower() not in coord_emails]
+        # Excluir a coordinadores y gerencia de la lista individual de vendedores para no duplicar envío
+        dests_vendors = [
+            d for d in dests
+            if d.get("email", "").lower() not in coord_emails
+            and d.get("email", "").lower() not in gerencia_emails
+        ]
 
         listos = [d for d in dests_vendors if d["email"] and d["existe_pdf"] == "True"]
         sin_correo = [d for d in dests_vendors if not d["email"]]
@@ -598,9 +604,12 @@ class LynxApp(tk.Tk):
             d for d in coord_dests
             if d["email"] and (d["existe_pdf"] == "True" or d.get("regional_excel"))
         ]
+        cand_excels = list(out_dir.glob("Reporte_General_*.xlsx")) + list(out_dir.glob("Reporte_General_*.xls"))
+        tiene_general = bool(cand_excels)
+        gerencia_listos = [d for d in gerencia_dests if d["email"] and tiene_general]
 
         self._log(
-            f"Verificación: {len(listos)} vendedores + {len(coord_listos)} coordinadores listos "
+            f"Verificación: {len(listos)} vendedores + {len(coord_listos)} coordinadores + {len(gerencia_listos)} gerencia listos "
             f"(total manifiesto: {len(dests)}).",
             "INFO",
         )
@@ -622,7 +631,9 @@ class LynxApp(tk.Tk):
             f"  Sin correo asignado: {len(sin_correo)}\n"
             f"  Sin PDF encontrado: {len(sin_pdf)}\n\n"
             f"Coordinadores/Supervisores: {len(coord_dests)}\n"
-            f"  Listos (PDF y/o Excel Regional): {len(coord_listos)}",
+            f"  Listos (PDF y/o Excel Regional): {len(coord_listos)}\n\n"
+            f"Gerencia / Dirección: {len(gerencia_dests)}\n"
+            f"  Listos (Excel General): {len(gerencia_listos)}",
             parent=self,
         )
 
@@ -699,12 +710,18 @@ class LynxApp(tk.Tk):
             # --- Vendor destinations from manifest ---
             dests = map_vendors_to_pdfs_and_emails(manifest_path, zonas_path, pdf_dir)
 
-            # --- Coordinator destinations (not in manifest) ---
+            # --- Coordinator & Gerencia destinations (not in manifest) ---
             coord_dests = get_coordinator_dests(zonas_path, regional_dir, pdf_dir)
+            gerencia_dests = get_gerencia_dests(zonas_path)
             coord_emails = {c.get("email", "").lower() for c in coord_dests if c.get("email")}
+            gerencia_emails = {g.get("email", "").lower() for g in gerencia_dests if g.get("email")}
 
-            # Excluir a los coordinadores de la lista individual de vendedores para no duplicar envío
-            dests_vendors = [d for d in dests if d.get("email", "").lower() not in coord_emails]
+            # Excluir a coordinadores y gerencia de la lista individual de vendedores para no duplicar envío
+            dests_vendors = [
+                d for d in dests
+                if d.get("email", "").lower() not in coord_emails
+                and d.get("email", "").lower() not in gerencia_emails
+            ]
             listos = [d for d in dests_vendors if d["email"] and d["existe_pdf"] == "True"]
 
             coord_listos = [
@@ -712,35 +729,41 @@ class LynxApp(tk.Tk):
                 if d["email"] and (d["existe_pdf"] == "True" or d.get("regional_excel"))
             ]
 
+            # --- General Excel for owners / gerencia ---
+            excel_general = None
+            cand_excels = list(out_dir.glob("Reporte_General_*.xlsx")) + list(out_dir.glob("Reporte_General_*.xls"))
+            if cand_excels:
+                excel_general = max(cand_excels, key=lambda p: p.stat().st_mtime)
+
+            gerencia_listos = [d for d in gerencia_dests if d["email"] and excel_general is not None]
+
             # Combined list for the batch
-            todos = dests_vendors + coord_dests
-            total_listos = len(listos) + len(coord_listos)
+            todos = dests_vendors + coord_dests + gerencia_dests
+            total_listos = len(listos) + len(coord_listos) + len(gerencia_listos)
 
             if total_listos == 0:
                 messagebox.showwarning(
                     "Sin destinatarios listos",
-                    f"Se leyeron {len(dests)} vendedores del manifiesto y {len(coord_dests)} coordinadores, "
-                    "pero ninguno tiene PDF/Excel y correo asignado.\n"
+                    f"Se leyeron {len(dests)} vendedores del manifiesto, {len(coord_dests)} coordinadores "
+                    f"y {len(gerencia_dests)} de gerencia, pero ninguno tiene archivos y correo asignado.\n"
                     "Verifique que los PDFs estén en la carpeta PDF_INDICADORES.",
                     parent=self,
                 )
                 return
 
-            # --- General Excel for owners ---
-            excel_general = None
-            cand_excels = list(out_dir.glob("Reporte_General_*.xlsx")) + list(out_dir.glob("Reporte_General_*.xls"))
-            if cand_excels:
-                excel_general = cand_excels[0]
-
             # --- Extra attachments for coordinators ---
             extra_map = build_coordinator_extra_attachments(zonas_path, regional_dir)
 
-            duenos_info = f"\n(Se adjuntará también {excel_general.name} a los directores/dueños)" if excel_general else ""
+            duenos_info = (
+                f"\n({len(gerencia_listos)} destinatario(s) de Gerencia recibirán {excel_general.name})"
+                if excel_general and gerencia_listos
+                else ""
+            )
             coord_info = f"\n({len(coord_listos)} coordinadores recibirán además su Excel Regional)" if coord_listos else ""
 
             confirm = messagebox.askyesno(
                 "Confirmar Envío Masivo",
-                f"Se enviarán correos a {len(listos)} vendedores y {len(coord_listos)} coordinadores.{duenos_info}{coord_info}\n\n"
+                f"Se enviarán correos a {len(listos)} vendedores, {len(coord_listos)} coordinadores y {len(gerencia_listos)} de gerencia.{duenos_info}{coord_info}\n\n"
                 f"Remitente: {self._email_sender_var.get()}\n"
                 f"Asunto: {self._email_subject_var.get()}\n\n"
                 "¿Desea iniciar el proceso de envío ahora?",
@@ -1285,13 +1308,24 @@ class LynxApp(tk.Tk):
             try:
                 presupuestos = load_presupuestos(path)
                 save_presupuestos_config(presupuestos, self._presupuestos_config)
-                added = sync_zonas_with_presupuestos(self._zonas_config, presupuestos)
+                sync_res = sync_zonas_with_presupuestos_detailed(self._zonas_config, presupuestos)
+                added = sync_res["added"]
+                updated = sync_res["updated"]
+                removed = sync_res["removed"]
+
                 msg = (
                     f"Presupuestos cargados: {len(presupuestos)} vendedores.\n"
                     f"Guardados en: {self._presupuestos_config}"
                 )
                 if added:
-                    msg += f"\n\nNuevos vendedores registrados en zonas.xlsx ({len(added)}):\n• " + "\n• ".join(added)
+                    msg += f"\n\n➕ Nuevos vendedores registrados ({len(added)}):\n• " + "\n• ".join(added)
+                    self._post("log", (f"Presupuestos — Nuevos vendedores ({len(added)}): {', '.join(added)}", "INFO"))
+                if updated:
+                    msg += f"\n\n🔄 Vendedores actualizados en zonas ({len(updated)}):\n• " + "\n• ".join(updated)
+                    self._post("log", (f"Presupuestos — Vendedores actualizados ({len(updated)}): {', '.join(updated)}", "INFO"))
+                if removed:
+                    msg += f"\n\n⚠ Vendedores en zonas que ya NO están en este presupuesto ({len(removed)}):\n• " + "\n• ".join(removed)
+                    self._post("log", (f"Presupuestos — Ya no están en presupuesto ({len(removed)}): {', '.join(removed)}", "WARNING"))
                 self._post("done", msg)
             except LynxBaseError as exc:
                 self._post("error", str(exc))

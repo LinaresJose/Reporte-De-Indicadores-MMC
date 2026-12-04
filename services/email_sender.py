@@ -320,6 +320,65 @@ def get_coordinator_dests(
     return dests
 
 
+def get_gerencia_dests(zonas_file: Path) -> List[Dict[str, str]]:
+    """Build destination entries for Gerencia / Dirección (owners) from ``zonas.xlsx``.
+
+    These recipients are excluded from the KPI reports and manifests, so this
+    helper reads ``zonas.xlsx`` directly to ensure they still receive the
+    consolidated General Excel report.
+    """
+    dests: List[Dict[str, str]] = []
+    if not zonas_file.exists():
+        return dests
+
+    df = pd.read_excel(zonas_file)
+    col_map = {}
+    for col in df.columns:
+        normalized = col.strip().lower().replace("\ufffd", "").replace("?", "")
+        col_map[col] = normalized
+    df = df.rename(columns=col_map)
+
+    seen_emails: set[str] = set()
+    for _, row in df.iterrows():
+        nombre = str(row.get("nombre", "") or "").strip()
+        nombre_up = nombre.upper()
+        correo = str(row.get("correo", "") or "").strip()
+        zona = str(row.get("zona", "") or "").strip()
+        region = str(row.get("región", "") or row.get("regin", "") or row.get("region", "") or "").strip().upper()
+
+        rol_val = str(row.get("rol", "") or "").strip().lower()
+        cod_val = str(row.get("codigo", "") or row.get("código", "") or "").strip().upper()
+        is_gerencia = (
+            "geren" in rol_val
+            or "direct" in rol_val
+            or "GERENCIA" in nombre_up
+            or "GERENCIA" in region
+            or cod_val.startswith("GMMC")
+            or correo.lower() in OWNER_EMAILS
+        )
+        if not is_gerencia or not correo or "@" not in correo:
+            continue
+
+        email_key = correo.lower()
+        if email_key in seen_emails:
+            continue
+        seen_emails.add(email_key)
+
+        dests.append({
+            "nombre": nombre,
+            "zona": zona,
+            "region": region,
+            "email": correo,
+            "pdf_path": "",
+            "existe_pdf": "False",
+            "regional_excel": "",
+            "es_coordinador": "False",
+            "es_dueno": "True",
+        })
+
+    return dests
+
+
 class EmailSender:
     """Gestiona el envío de correos vía SMTP (Gmail)."""
 
@@ -472,11 +531,26 @@ class EmailSender:
                             on_progress(idx, total, nombre, False, "Sin correo registrado")
                         continue
 
-                    # Coordinators: need at least a regional Excel; PDF is optional
-                    tiene_pdf = pdf_path and pdf_path.exists()
-                    tiene_regional = bool(regional_excel_str and Path(regional_excel_str).exists())
+                    # Determine if this recipient is an owner / gerencia (gets General Excel)
+                    es_dueno = (
+                        dest.get("es_dueno", "False") == "True"
+                        or to_email.lower() in OWNER_EMAILS
+                        or "GERENCIA" in str(dest.get("region", "")).upper()
+                        or "GERENCIA" in nombre.upper()
+                    )
 
-                    if es_coordinador:
+                    # Coordinators need at least a regional Excel or PDF; Gerencia needs General Excel
+                    tiene_pdf = bool(pdf_path and pdf_path.exists())
+                    tiene_regional = bool(regional_excel_str and Path(regional_excel_str).exists())
+                    tiene_general = bool(es_dueno and general_excel_path and Path(general_excel_path).exists())
+
+                    if es_dueno:
+                        if not tiene_general and not tiene_pdf and not tiene_regional:
+                            stats["omitidos"] += 1
+                            if on_progress:
+                                on_progress(idx, total, nombre, False, "Excel General no encontrado")
+                            continue
+                    elif es_coordinador:
                         if not tiene_pdf and not tiene_regional:
                             stats["omitidos"] += 1
                             if on_progress:
@@ -488,13 +562,6 @@ class EmailSender:
                             if on_progress:
                                 on_progress(idx, total, nombre, False, "PDF no encontrado")
                             continue
-
-                    # Determine if this recipient is an owner (gets General Excel)
-                    es_dueno = (
-                        to_email.lower() in OWNER_EMAILS
-                        or "GERENCIA" in str(dest.get("region", "")).upper()
-                        or "GERENCIA" in nombre.upper()
-                    )
 
                     # Build attachment list
                     archivos_adjuntos: List[Path] = []
