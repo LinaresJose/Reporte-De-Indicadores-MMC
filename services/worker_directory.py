@@ -179,6 +179,14 @@ def get_workers_directory_data(
             rol_val = str(row.get("Rol", "") or "").strip()
             rol = _classify_worker_role(nombre, rol_col=rol_val, codigo_col=codigo)
             tiene_correo = bool(correo and "@" in correo)
+            en_presupuesto = p_data is not None
+            is_gerencia_rol = "geren" in rol.lower() or "direct" in rol.lower() or codigo.upper().startswith("GMMC")
+            if en_presupuesto:
+                estado_presupuesto = "✔ En presupuesto"
+            elif is_gerencia_rol:
+                estado_presupuesto = "Gerencia"
+            else:
+                estado_presupuesto = "⚠ Sin presupuesto"
 
             records.append({
                 "nombre": nombre,
@@ -188,6 +196,8 @@ def get_workers_directory_data(
                 "correo": correo,
                 "tiene_correo": tiene_correo,
                 "estado_correo": "Válido" if tiene_correo else "⚠ FALTA CORREO",
+                "en_presupuesto": en_presupuesto,
+                "estado_presupuesto": estado_presupuesto,
                 "meta_ventas": meta_ventas,
                 "meta_activacion": meta_activacion,
                 "meta_skus": meta_skus,
@@ -212,6 +222,8 @@ def get_workers_directory_data(
             "correo": "",
             "tiene_correo": False,
             "estado_correo": "⚠ FALTA CORREO",
+            "en_presupuesto": True,
+            "estado_presupuesto": "✔ En presupuesto",
             "meta_ventas": p_data["ventas"],
             "meta_activacion": p_data["activacion"],
             "meta_skus": p_data["skus"],

@@ -58,6 +58,7 @@ class WorkerEmailDialog(tk.Toplevel):
 
         self._search_var = tk.StringVar()
         self._search_var.trace_add("write", self._on_search_change)
+        self._only_no_budget_var = tk.BooleanVar(value=False)
 
         self._selected_nombre_var = tk.StringVar(value="(Ningún trabajador seleccionado)")
         self._selected_role_var = tk.StringVar(value="")
@@ -103,9 +104,17 @@ class WorkerEmailDialog(tk.Toplevel):
         ttk.Button(
             search_frame,
             text="Limpiar búsqueda",
-            command=lambda: self._search_var.set(""),
+            command=lambda: (self._search_var.set(""), self._only_no_budget_var.set(False), self._apply_filter()),
             width=16,
-        ).pack(side="left")
+        ).pack(side="left", padx=(0, 10))
+
+        self._no_budget_chk = ttk.Checkbutton(
+            search_frame,
+            text="⚠ Solo sin presupuesto (para revisar/eliminar)",
+            variable=self._only_no_budget_var,
+            command=self._apply_filter,
+        )
+        self._no_budget_chk.pack(side="left")
 
         self._stats_lbl = ttk.Label(
             search_frame,
@@ -115,11 +124,24 @@ class WorkerEmailDialog(tk.Toplevel):
         )
         self._stats_lbl.pack(side="right")
 
+        self._no_budget_banner = tk.Label(
+            top_frame,
+            text="",
+            bg="#FFF3CD",
+            fg="#856404",
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+            padx=8,
+            pady=4,
+            relief="solid",
+            bd=1,
+        )
+
         # Treeview / Table area
         tree_frame = ttk.Frame(self, padding=(12, 4))
         tree_frame.pack(fill="both", expand=True)
 
-        columns = ("nombre", "rol", "zona", "region", "correo", "estado", "meta_ventas", "meta_act", "meta_skus")
+        columns = ("nombre", "rol", "zona", "region", "correo", "estado", "estado_presupuesto", "meta_ventas", "meta_act", "meta_skus")
         self._tree = ttk.Treeview(tree_frame, columns=columns, show="headings", selectmode="browse")
 
         self._tree.heading("nombre", text="Nombre del Trabajador", anchor="w")
@@ -128,19 +150,21 @@ class WorkerEmailDialog(tk.Toplevel):
         self._tree.heading("region", text="Región Asignada", anchor="w")
         self._tree.heading("correo", text="Correo Electrónico Actual", anchor="w")
         self._tree.heading("estado", text="Estado Correo", anchor="center")
+        self._tree.heading("estado_presupuesto", text="Presupuesto", anchor="center")
         self._tree.heading("meta_ventas", text="Meta Ventas ($)", anchor="e")
         self._tree.heading("meta_act", text="Meta Act.", anchor="e")
         self._tree.heading("meta_skus", text="Meta SKUs", anchor="e")
 
-        self._tree.column("nombre", width=230, anchor="w")
-        self._tree.column("rol", width=155, anchor="w")
-        self._tree.column("zona", width=55, anchor="center")
-        self._tree.column("region", width=115, anchor="w")
-        self._tree.column("correo", width=210, anchor="w")
-        self._tree.column("estado", width=105, anchor="center")
-        self._tree.column("meta_ventas", width=105, anchor="e")
-        self._tree.column("meta_act", width=75, anchor="e")
-        self._tree.column("meta_skus", width=75, anchor="e")
+        self._tree.column("nombre", width=215, anchor="w")
+        self._tree.column("rol", width=140, anchor="w")
+        self._tree.column("zona", width=50, anchor="center")
+        self._tree.column("region", width=110, anchor="w")
+        self._tree.column("correo", width=190, anchor="w")
+        self._tree.column("estado", width=95, anchor="center")
+        self._tree.column("estado_presupuesto", width=120, anchor="center")
+        self._tree.column("meta_ventas", width=95, anchor="e")
+        self._tree.column("meta_act", width=65, anchor="e")
+        self._tree.column("meta_skus", width=65, anchor="e")
 
         scroll_y = ttk.Scrollbar(tree_frame, orient="vertical", command=self._tree.yview)
         self._tree.configure(yscrollcommand=scroll_y.set)
@@ -150,6 +174,7 @@ class WorkerEmailDialog(tk.Toplevel):
         self._tree.bind("<<TreeviewSelect>>", self._on_tree_select)
 
         # Tags para colores
+        self._tree.tag_configure("no_budget", background="#FADBD8", foreground="#922B21")
         self._tree.tag_configure("warn", background="#FCE4D6", foreground="#9C0006")
         self._tree.tag_configure("coord", background="#E8F4F8", foreground="#003366")
         self._tree.tag_configure("ok", background="#FFFFFF", foreground="#000000")
@@ -263,20 +288,42 @@ class WorkerEmailDialog(tk.Toplevel):
     def _apply_filter(self) -> None:
         """Filtra y renderiza las filas del Treeview según el texto de búsqueda."""
         query = self._search_var.get().strip().upper()
+        only_no_budget = self._only_no_budget_var.get()
+
+        # Actualizar aviso superior de trabajadores sin presupuesto (excluyendo Gerencia)
+        sin_pres_total = [
+            r for r in self._all_records
+            if not r.get("en_presupuesto", True) and r.get("estado_presupuesto") != "Gerencia"
+        ]
+        if sin_pres_total:
+            self._no_budget_banner.config(
+                text=(
+                    f"⚠ Aviso: Hay {len(sin_pres_total)} trabajador(es) en zonas.xlsx que NO están en el presupuesto actual. "
+                    "Marca '⚠ Solo sin presupuesto' para identificarlos y eliminarlos si ya no están activos."
+                )
+            )
+            if not self._no_budget_banner.winfo_ismapped():
+                self._no_budget_banner.pack(fill="x", pady=(6, 2))
+        else:
+            if self._no_budget_banner.winfo_ismapped():
+                self._no_budget_banner.pack_forget()
+
+        base_records = sin_pres_total if only_no_budget else self._all_records
 
         if query:
             self._filtered_records = [
-                r for r in self._all_records
+                r for r in base_records
                 if (
                     query in r["nombre"].upper()
                     or query in r["zona"].upper()
                     or query in r["region"].upper()
                     or query in r["correo"].upper()
                     or query in r["rol"].upper()
+                    or query in r.get("estado_presupuesto", "").upper()
                 )
             ]
         else:
-            self._filtered_records = list(self._all_records)
+            self._filtered_records = list(base_records)
 
         # Limpiar Treeview
         for item in self._tree.get_children():
@@ -288,7 +335,14 @@ class WorkerEmailDialog(tk.Toplevel):
 
         for idx, r in enumerate(self._filtered_records):
             is_c = "coord" in r["rol"].lower() or "superv" in r["rol"].lower()
-            if not r["tiene_correo"]:
+            is_missing_budget = (
+                not r.get("en_presupuesto", True)
+                and r.get("estado_presupuesto") != "Gerencia"
+                and not is_c
+            )
+            if is_missing_budget:
+                tag = "no_budget"
+            elif not r["tiene_correo"]:
                 tag = "warn"
             elif is_c:
                 tag = "coord"
@@ -310,6 +364,7 @@ class WorkerEmailDialog(tk.Toplevel):
                     r["region"],
                     r["correo"] or "(Sin correo)",
                     r["estado_correo"],
+                    r.get("estado_presupuesto", "✔ En presupuesto"),
                     mv_str,
                     ma_str,
                     ms_str,
@@ -318,7 +373,7 @@ class WorkerEmailDialog(tk.Toplevel):
             )
 
         self._stats_lbl.config(
-            text=f"Total: {len(self._filtered_records)} | Coordinadores: {total_coords} | Con correo: {total_con_correo} | Sin correo: {total_sin_correo}"
+            text=f"Total: {len(self._filtered_records)} | Sin presup.: {len(sin_pres_total)} | Coordinadores: {total_coords} | Con correo: {total_con_correo} | Sin correo: {total_sin_correo}"
         )
 
     def _on_search_change(self, *args) -> None:
