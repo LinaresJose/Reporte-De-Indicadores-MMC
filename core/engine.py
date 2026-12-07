@@ -142,10 +142,13 @@ def build_vendor_record(
 
     # â”€â”€ Facturado y devoluciones â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     total_facturado = facturado.total_facturado if facturado else 0.0
+    total_notas_entrega = facturado.total_nen if facturado else 0.0
+    total_facturas = facturado.total_fac_fav if facturado else 0.0
+    neto_fac_fav = total_facturas * 0.6
     clientes_activados = facturado.clientes_activados if facturado else 0
     skus_vendidos = facturado.skus_vendidos if facturado else 0
     total_devoluciones = devoluciones.total_devoluciones if devoluciones else 0.0
-    ventas_netas = total_facturado - total_devoluciones
+    ventas_netas = total_notas_entrega + neto_fac_fav - total_devoluciones
 
     # â”€â”€ LogÃ­stica â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     monto_por_procesar = por_facturar.total_base_imponible if por_facturar else 0.0
@@ -203,6 +206,9 @@ def build_vendor_record(
         monto_pedidos=monto_pedidos,
         devoluciones=total_devoluciones,
         total_facturado=total_facturado,
+        total_notas_entrega=total_notas_entrega,
+        total_facturas=total_facturas,
+        neto_fac_fav=neto_fac_fav,
         ventas_netas=ventas_netas,
         monto_por_procesar=monto_por_procesar,
         backorder=backorder_val,
@@ -442,6 +448,9 @@ def get_regional_totals(records: List[VendorRecord]) -> dict:
     sum_ventas_netas = sum(r.ventas_netas for r in records)
     sum_presup_ventas = sum(r.presup_ventas for r in records)
     sum_facturado = sum(r.total_facturado for r in records)
+    sum_total_notas_entrega = sum(r.total_notas_entrega for r in records)
+    sum_total_facturas = sum(r.total_facturas for r in records)
+    sum_neto_fac_fav = sum(r.neto_fac_fav for r in records)
     sum_devoluciones = sum(r.devoluciones for r in records)
     sum_pedidos_monto = sum(r.monto_pedidos for r in records)
     sum_cantidad_pedidos = sum(r.cantidad_pedidos for r in records)
@@ -480,6 +489,9 @@ def get_regional_totals(records: List[VendorRecord]) -> dict:
         "monto_pedidos": sum_pedidos_monto,
         "devoluciones": sum_devoluciones,
         "total_facturado": sum_facturado,
+        "total_notas_entrega": sum_total_notas_entrega,
+        "total_facturas": sum_total_facturas,
+        "neto_fac_fav": sum_neto_fac_fav,
         "ventas_netas": sum_ventas_netas,
         "monto_por_procesar": sum_por_procesar,
         "backorder": sum_backorder,

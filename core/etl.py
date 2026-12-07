@@ -137,8 +137,25 @@ def read_facturado(path: str | Path) -> Dict[str, FacturadoAgg]:
     df[config.COL_FAC_COMERCIAL] = df[config.COL_FAC_COMERCIAL].astype(str).str.strip()
     df[config.COL_FAC_SUBTOTAL] = pd.to_numeric(df[config.COL_FAC_SUBTOTAL], errors="coerce").fillna(0.0)
 
+    has_doc_num = config.COL_FAC_NUMERO in df.columns
+    if has_doc_num:
+        doc_upper = df[config.COL_FAC_NUMERO].astype(str).str.strip().str.upper()
+        # Exclude discount documents starting with "ND" from all calculations
+        nd_mask = doc_upper.str.startswith("ND")
+        if nd_mask.any():
+            logger.info("read_facturado: excluding %d 'ND' discount rows.", int(nd_mask.sum()))
+            df = df.loc[~nd_mask].copy()
+            doc_upper = doc_upper.loc[~nd_mask]
+        df["_nen_sub"] = df[config.COL_FAC_SUBTOTAL].where(doc_upper.str.startswith("NEN"), 0.0)
+        df["_fac_fav_sub"] = df[config.COL_FAC_SUBTOTAL].where(doc_upper.str.startswith(("FAC", "FAV")), 0.0)
+    else:
+        df["_nen_sub"] = 0.0
+        df["_fac_fav_sub"] = 0.0
+
     grouped = df.groupby(config.COL_FAC_COMERCIAL).agg(
         total_facturado=(config.COL_FAC_SUBTOTAL, "sum"),
+        total_nen=("_nen_sub", "sum"),
+        total_fac_fav=("_fac_fav_sub", "sum"),
         clientes_activados=(config.COL_FAC_NIF, "nunique"),
         skus_vendidos=(config.COL_FAC_REF_INTERNA, "nunique"),
     ).reset_index()
@@ -150,6 +167,8 @@ def read_facturado(path: str | Path) -> Dict[str, FacturadoAgg]:
             result[name] = FacturadoAgg(
                 vendor_name=name,
                 total_facturado=float(row["total_facturado"]),
+                total_nen=float(row["total_nen"]),
+                total_fac_fav=float(row["total_fac_fav"]),
                 clientes_activados=int(row["clientes_activados"]),
                 skus_vendidos=int(row["skus_vendidos"]),
             )

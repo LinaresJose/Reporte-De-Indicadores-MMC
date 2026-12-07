@@ -24,8 +24,16 @@ def _make_zona(nombre="TEST VENDEDOR", zona="ZONA-01", region="CAPITAL"):
 def _make_budget(ventas=100_000.0, activacion=50, skus=20):
     return BudgetRecord(vendor_name="TEST", presup_ventas=ventas, presup_activacion=activacion, presup_skus=skus, region="CAPITAL")
 
-def _make_facturado(total=90_000.0, clientes=45, skus=18):
-    return FacturadoAgg(vendor_name="TEST", total_facturado=total, clientes_activados=clientes, skus_vendidos=skus)
+def _make_facturado(total=90_000.0, clientes=45, skus=18, total_nen=None, total_fac_fav=0.0):
+    nen = total if total_nen is None else total_nen
+    return FacturadoAgg(
+        vendor_name="TEST",
+        total_facturado=total,
+        total_nen=nen,
+        total_fac_fav=total_fac_fav,
+        clientes_activados=clientes,
+        skus_vendidos=skus,
+    )
 
 def _make_pedidos(monto=10_000.0, cant=5):
     return PedidosAgg(vendor_name="TEST", monto_pedidos=monto, cantidad_pedidos=cant)
@@ -92,10 +100,13 @@ class TestBuildVendorRecord:
 
     def test_ventas_netas_calculation(self):
         rec = _build_record(
-            facturado=_make_facturado(total=100_000.0),
+            facturado=_make_facturado(total=150_000.0, total_nen=50_000.0, total_fac_fav=100_000.0),
             devoluciones=_make_devoluciones(monto=10_000.0),
         )
-        assert rec.ventas_netas == pytest.approx(90_000.0)
+        assert rec.total_notas_entrega == pytest.approx(50_000.0)
+        assert rec.total_facturas == pytest.approx(100_000.0)
+        assert rec.neto_fac_fav == pytest.approx(60_000.0)
+        assert rec.ventas_netas == pytest.approx(100_000.0)
 
     def test_puntos_ventas_capped_at_30(self):
         rec = _build_record(

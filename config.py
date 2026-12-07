@@ -23,6 +23,9 @@ COL_FAC_NIF: str = "Líneas de factura/Empresa/NIF/Identificación fiscal"
 COL_FAC_REF_INTERNA: str = "Líneas de factura/Producto/Referencia interna"
 """Internal product reference column used to count unique SKUs sold."""
 
+COL_FAC_NUMERO: str = "Líneas de factura/Número"
+"""Document / invoice number column used to classify NEN vs FAC/FAV."""
+
 # ---------------------------------------------------------------------------
 # Pedidos / Por Facturar / Backorder column names
 # ---------------------------------------------------------------------------
@@ -177,6 +180,9 @@ GENERAL_HEADERS: list[str] = [
     "Monto Pedidos",
     "Devoluciones",
     "Total Facturado",
+    "Total Notas de Entrega",
+    "Total Facturas",
+    "Neto FAC y FAV",
     "Ventas Netas",
     "Monto por Procesar",
     "BackOrder",

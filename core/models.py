@@ -78,6 +78,8 @@ class FacturadoAgg:
 
     vendor_name: str
     total_facturado: float = 0.0
+    total_nen: float = 0.0
+    total_fac_fav: float = 0.0
     clientes_activados: int = 0
     skus_vendidos: int = 0
 
@@ -292,10 +294,13 @@ class VendorRecord:
     cantidad_pedidos: int = 0
     monto_pedidos: float = 0.0
 
-    # ── Devoluciones y Facturado (cols 6-8) ─────────────────────────────────
+    # ── Devoluciones y Facturado (cols 6-11) ────────────────────────────────
     devoluciones: float = 0.0
     total_facturado: float = 0.0
-    ventas_netas: float = 0.0  # = facturado - devoluciones
+    total_notas_entrega: float = 0.0
+    total_facturas: float = 0.0
+    neto_fac_fav: float = 0.0
+    ventas_netas: float = 0.0  # = total_notas_entrega + neto_fac_fav - devoluciones
 
     # ── Logística (cols 9-10) ────────────────────────────────────────────────
     monto_por_procesar: float = 0.0  # from PorFacturar
@@ -361,9 +366,12 @@ class VendorRecord:
             self.cantidad_pedidos,  # col 4  – Cantidad Pedidos
             self.monto_pedidos,     # col 5  – Monto Pedidos
             # Devoluciones y Facturado
-            self.devoluciones,      # col 6  – Devoluciones
-            self.total_facturado,   # col 7  – Total Facturado
-            self.ventas_netas,      # col 8  – Ventas Netas
+            self.devoluciones,            # col 6  – Devoluciones
+            self.total_facturado,         # col 7  – Total Facturado
+            self.total_notas_entrega,     # col 8  – Total Notas de Entrega
+            self.total_facturas,          # col 9  – Total Facturas
+            self.neto_fac_fav,            # col 10 – Neto FAC y FAV
+            self.ventas_netas,            # col 11 – Ventas Netas
             # Logística
             self.monto_por_procesar,  # col 9  – Monto pedidos por Procesar
             self.backorder,           # col 10 – BackOrder

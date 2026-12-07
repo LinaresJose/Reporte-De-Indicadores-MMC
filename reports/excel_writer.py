@@ -136,8 +136,10 @@ def _col_format(col_index: int) -> str:
     # Map header names to format codes
     header = config.GENERAL_HEADERS[col_index - 1] if col_index <= len(config.GENERAL_HEADERS) else ""
     currency_cols = {
-        "Monto Pedidos", "Devoluciones", "Total Facturado", "Ventas Netas",
-        "Monto por Procesar", "BackOrder", "Presup. Ventas", "Diferencia Ventas",
+        "Monto Pedidos", "Devoluciones", "Total Facturado",
+        "Total Notas de Entrega", "Total Facturas", "Neto FAC y FAV",
+        "Ventas Netas", "Monto por Procesar", "BackOrder",
+        "Presup. Ventas", "Diferencia Ventas",
     }
     pct_cols = {"Alcance Ventas", "Alcance Activación", "Alcance SKUs", "% Sin Vencer"}
     int_cols = {
@@ -304,44 +306,52 @@ def _write_totals_row(
     cell_tot.alignment = _ALIGN_LEFT
     cell_tot.font = _FONT_TOTALS
 
-    # Mapping from column index (1-based) to key in totals dict
-    col_mapping: Dict[int, str] = {
-        2:  "zona_count",
-        4:  "cantidad_pedidos",
-        5:  "monto_pedidos",
-        6:  "devoluciones",
-        7:  "total_facturado",
-        8:  "ventas_netas",
-        9:  "monto_por_procesar",
-        10: "backorder",
-        11: "presup_ventas",
-        12: "diferencia_ventas",
-        13: "alcance_ventas",
-        14: "puntos_ventas",
-        15: "clientes_activados",
-        16: "presup_activacion",
-        17: "diferencia_activacion",
-        18: "alcance_activacion",
-        19: "puntos_activacion",
-        20: "skus_vendidos",
-        21: "presup_skus",
-        22: "diferencia_skus",
-        23: "alcance_skus",
-        24: "puntos_skus",
-        25: "pct_sin_vencer",
-        26: "puntos_cobranza",
-        27: "total_indicadores",
-        28: "incentivo_count",
-        33: "rifa_count",
-        34: "participacion",
+    # Mapping from header name to key in totals dict
+    header_to_total_key: Dict[str, str] = {
+        "Zona": "zona_count",
+        "Cant. Pedidos": "cantidad_pedidos",
+        "Monto Pedidos": "monto_pedidos",
+        "Devoluciones": "devoluciones",
+        "Total Facturado": "total_facturado",
+        "Total Notas de Entrega": "total_notas_entrega",
+        "Total Facturas": "total_facturas",
+        "Neto FAC y FAV": "neto_fac_fav",
+        "Ventas Netas": "ventas_netas",
+        "Monto por Procesar": "monto_por_procesar",
+        "BackOrder": "backorder",
+        "Presup. Ventas": "presup_ventas",
+        "Diferencia Ventas": "diferencia_ventas",
+        "Alcance Ventas": "alcance_ventas",
+        "Puntos Ventas (30)": "puntos_ventas",
+        "Clientes Activados": "clientes_activados",
+        "Presup. Activación": "presup_activacion",
+        "Diferencia Activación": "diferencia_activacion",
+        "Alcance Activación": "alcance_activacion",
+        "Puntos Activación (10)": "puntos_activacion",
+        "SKUs Vendidos": "skus_vendidos",
+        "Presup. SKUs": "presup_skus",
+        "Diferencia SKUs": "diferencia_skus",
+        "Alcance SKUs": "alcance_skus",
+        "Puntos SKUs (10)": "puntos_skus",
+        "% Sin Vencer": "pct_sin_vencer",
+        "Puntos Cobranza (50)": "puntos_cobranza",
+        "Total Indicadores": "total_indicadores",
+        "Incentivo": "incentivo_count",
+        "Rifa": "rifa_count",
+        "Participación": "participacion",
     }
 
-    # Format mapping for alcance in totals
-    alcance_cols = {13, 18, 23, 25}
+    alcance_cols = {
+        config.GENERAL_HEADERS.index("Alcance Ventas") + 1,
+        config.GENERAL_HEADERS.index("Alcance Activación") + 1,
+        config.GENERAL_HEADERS.index("Alcance SKUs") + 1,
+        config.GENERAL_HEADERS.index("% Sin Vencer") + 1,
+    }
 
     for col_idx in range(2, n_cols + 1):
         cell = ws.cell(row=row, column=col_idx)
-        key = col_mapping.get(col_idx)
+        header = config.GENERAL_HEADERS[col_idx - 1] if col_idx <= len(config.GENERAL_HEADERS) else ""
+        key = header_to_total_key.get(header)
 
         if key and key in totals:
             val = totals[key]

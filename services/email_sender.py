@@ -43,10 +43,10 @@ def get_default_templates(mes_nombre: str, es_cierre: bool = False) -> Tuple[str
     """
     if es_cierre:
         asunto = f"Reporte de Indicadores de Ventas al cierre de {mes_nombre}"
-        detalle_tiempo = f"al cierre definitivo del mes de <strong>{mes_nombre}</strong>"
+        detalle_tiempo = f"al cierre definitivo del mes de {mes_nombre}"
     else:
         asunto = f"Reporte de Indicadores de Ventas de lo que va del mes en curso - {mes_nombre}"
-        detalle_tiempo = f"de lo que va del mes en curso (<strong>{mes_nombre}</strong>)"
+        detalle_tiempo = f"de lo que va del mes en curso ({mes_nombre})"
 
     cuerpo = f"""\
 Estimado(a) Comercial,
@@ -55,11 +55,8 @@ Adjunto encontrará su Reporte de Indicadores de Ventas {detalle_tiempo}.
 
 Por favor revise los indicadores correspondientes a su gestión (Ventas netas, Activación de clientes, SKUs y Cobranza).
 
-Cualquier duda o aclaratoria, favor comunicarse con la Gerencia Comercial.
-
 Atentamente,
 Sistemas MMC
-Materiales Modernos de Construcción
 """
     return asunto, cuerpo
 
