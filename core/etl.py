@@ -681,7 +681,10 @@ def calculate_working_days(
     if month is None:
         month = now.month
     if feriados is None:
-        feriados = []
+        if month == 12:
+            feriados = [date(year, 12, 24), date(year, 12, 25), date(year, 12, 31)]
+        else:
+            feriados = []
     from calendar import monthrange
 
     holiday_set = set(feriados)
